@@ -499,7 +499,7 @@ detect_xbee_port() {
     # a Victron VE.Direct cable on a Starlink node, etc.) and hands it to
     # xbee_configure.py, which then tries to speak XBee AT to a device that
     # doesn't understand and either times out or misreads a garbage reply.
-    # Matches the FTDI selection used by detect_and_patch_local_devices().
+    # Same FTDI pattern xbee_master_collect.py uses at runtime (--port auto).
     if [[ -d /dev/serial/by-id ]]; then
         for dev in /dev/serial/by-id/usb-FTDI_*-if00-port0; do
             [[ -e "$dev" ]] || continue
@@ -569,59 +569,17 @@ create_additional_directories() {
     mkdir -p "$SYSTEM_FOLDER/starlink"/{logs,config}
 }
 
-# Patch docker-compose.yml + env files so their by-id serial paths match the
-# hardware that's actually plugged into THIS Pi. The repo bakes in a specific
-# FTDI serial (from the reference deployment) and a generic Victron VE.Direct
-# name, but every FTDI adapter has a unique serial and different Victron cable
-# variants (e.g. "BV") enumerate under different names. Without this step,
-# `docker-compose up` fails on any Pi whose hardware doesn't match those two
-# strings verbatim.
+# Patch the env files so VE_DIRECT_PORT matches the Victron cable that's
+# actually plugged into THIS Pi: different cable variants (e.g. "BV") enumerate
+# under different /dev/serial/by-id names.
+#
+# The XBee needs no patching: docker-compose.yml has no `devices:` mapping and
+# xbee_master_collect.py finds the FTDI adapter itself at runtime (--port auto,
+# optional XBEE_PORT override in sparrow.env), so the repo's compose file works
+# unchanged on every Pi, with or without an XBee.
 detect_and_patch_local_devices() {
-    local compose_file="$SYSTEM_FOLDER/docker-compose.yml"
     local sparrow_env="$SYSTEM_FOLDER/sparrow.env"
     local starlink_env="$SYSTEM_FOLDER/starlink.env"
-
-    # ---- FTDI (XBee) — patch docker-compose.yml --------------------------
-    local actual_ftdi=""
-    if [[ -d /dev/serial/by-id ]]; then
-        actual_ftdi=$(find /dev/serial/by-id -maxdepth 1 -iname "usb-FTDI_*-if00-port0" -print -quit 2>/dev/null || true)
-    fi
-
-    if [[ -n "$actual_ftdi" ]]; then
-        if [[ -f "$compose_file" ]]; then
-            # If a previous run (with no FTDI plugged in) commented out the xbee_serial
-            # mapping, re-enable it now that an adapter is present. Idempotent: no-op if
-            # the line is already uncommented.
-            if grep -qE '^[[:space:]]*#[[:space:]]*-[[:space:]]*/dev/serial/by-id/usb-FTDI_.*:/dev/xbee_serial[[:space:]]*$' "$compose_file"; then
-                log "Re-enabling previously-disabled XBee device mapping (child + 'devices:' header)"
-                sed -i.bak -E 's|^([[:space:]]*)#[[:space:]]*-[[:space:]]*(/dev/serial/by-id/usb-FTDI_[^:[:space:]]+:/dev/xbee_serial)[[:space:]]*$|\1- \2|' "$compose_file"
-                # Older versions of this function only commented the child line and left the
-                # `devices:` header dangling with no children (which Compose rejects as null).
-                # A previous no-FTDI run under the current logic also comments the header, so
-                # restore it here. Only one `devices:` key exists in the sparrow compose file,
-                # so a bare match is targeted enough.
-                sed -i -E 's|^([[:space:]]*)#[[:space:]]*devices:[[:space:]]*$|\1devices:|' "$compose_file"
-            fi
-            if ! grep -q "$actual_ftdi" "$compose_file"; then
-                log "Patching docker-compose.yml FTDI path -> $actual_ftdi"
-                sed -i.bak -E "s|/dev/serial/by-id/usb-FTDI_[^:[:space:]]+|$actual_ftdi|g" "$compose_file"
-            else
-                log "docker-compose.yml already references local FTDI adapter"
-            fi
-        fi
-    else
-        log "WARN: no FTDI adapter found; commenting out the XBee device mapping AND its 'devices:' header so containers can still start."
-        if [[ -f "$compose_file" ]]; then
-            # Comment the child FTDI line. Idempotent: won't match if already prefixed with '#'.
-            sed -i.bak -E '/^[[:space:]]*-[[:space:]]*\/dev\/serial\/by-id\/usb-FTDI_.*:\/dev\/xbee_serial[[:space:]]*$/s/^([[:space:]]*)-/\1# -/' "$compose_file"
-            # Also comment the parent `devices:` header. Without this, YAML sees an empty
-            # `devices:` key which resolves to null, and Compose rejects with something like
-            # "services.sparrow.devices must be an array" — the container never starts.
-            # Idempotent: matches only an uncommented `devices:`; a re-run finds `# devices:`
-            # and skips. Only one `devices:` header exists in the sparrow compose file.
-            sed -i -E '/^[[:space:]]*devices:[[:space:]]*$/s/^([[:space:]]*)devices:/\1# devices:/' "$compose_file"
-        fi
-    fi
 
     # ---- Victron VE.Direct — patch sparrow.env + starlink.env ------------
     local victron_dev=""
