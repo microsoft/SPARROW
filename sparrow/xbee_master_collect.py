@@ -10,11 +10,19 @@ Hardening:
 - Resets serial buffers after open
 - Reopens serial if no frames are seen for a while
 
+Port selection (--port auto):
+- Uses XBEE_PORT from the environment if set, else the first
+  /dev/serial/by-id/usb-FTDI_*-if00-port0 adapter (same pattern as the setup
+  script). The Victron VE.Direct cable appears as usb-VictronEnergy_* so it is
+  never picked. Re-resolved on every (re)open, so no per-Pi docker-compose
+  `devices:` mapping is needed and the container starts with no XBee attached.
+
 Startup logging:
 - Reads and logs local XBee NI / SH / SL / 64-bit address at startup
 """
 
 import os
+import glob
 import time
 import struct
 import argparse
@@ -25,6 +33,10 @@ from logging.handlers import RotatingFileHandler
 from collections import deque
 
 START_DELIM = 0x7E
+
+XBEE_BY_ID_GLOB = "/dev/serial/by-id/usb-FTDI_*-if00-port0"
+NO_ADAPTER_RETRY_S = 30.0      # how often to look for an adapter when none is present
+NO_ADAPTER_LOG_EVERY_S = 600.0  # throttle the "still no adapter" log line
 
 
 # -------------------- Logging --------------------
@@ -127,8 +139,56 @@ def fmt64(x: int) -> str:
     return f"{x:016X}"
 
 
-def open_serial_forever(port: str, baud: int, logger: logging.Logger, timeout: float = 0.2) -> serial.Serial:
+def resolve_port(port_spec: str, logger: logging.Logger) -> str | None:
+    """Turn --port into a device path, or None if no adapter is present.
+
+    An explicit path is returned unchanged. "auto" uses XBEE_PORT if set,
+    otherwise the first FTDI adapter under /dev/serial/by-id.
+
+    A configured XBEE_PORT that doesn't exist (adapter unplugged, so its by-id
+    name is gone) counts as "no adapter" - it never falls back to a different
+    FTDI adapter. lexists() keeps a dangling symlink so the "appeared after
+    container start" diagnostic in open_serial_forever() still fires.
+    """
+    if port_spec != "auto":
+        return port_spec
+    env_port = os.environ.get("XBEE_PORT", "").strip()
+    if env_port:
+        return env_port if os.path.lexists(env_port) else None
+    matches = sorted(glob.glob(XBEE_BY_ID_GLOB))
+    if not matches:
+        return None
+    if len(matches) > 1:
+        logger.warning("Multiple FTDI adapters found %s; using %s. Set XBEE_PORT in sparrow.env to choose.",
+                       matches, matches[0])
+    return matches[0]
+
+
+def open_serial_forever(port_spec: str, baud: int, logger: logging.Logger, timeout: float = 0.2) -> serial.Serial:
+    last_absent_log = 0.0
     while True:
+        port = resolve_port(port_spec, logger)
+        if port is None:
+            now = time.time()
+            if now - last_absent_log >= NO_ADAPTER_LOG_EVERY_S:
+                looking_for = (os.environ.get("XBEE_PORT", "").strip() or XBEE_BY_ID_GLOB
+                               if port_spec == "auto" else port_spec)
+                logger.warning("No XBee adapter found (%s); XBee receive idle, checking every %.0fs",
+                               looking_for, NO_ADAPTER_RETRY_S)
+                last_absent_log = now
+            time.sleep(NO_ADAPTER_RETRY_S)
+            continue
+        if os.path.islink(port) and not os.path.exists(port):
+            # The by-id name is visible (host /dev/serial is bind-mounted) but the
+            # tty node it points to isn't: the adapter was plugged in after this
+            # container started, and a container's /dev is fixed at start.
+            now = time.time()
+            if now - last_absent_log >= NO_ADAPTER_LOG_EVERY_S:
+                logger.warning("XBee adapter %s -> %s appeared after container start; "
+                               "restart the sparrow container to use it", port, os.readlink(port))
+                last_absent_log = now
+            time.sleep(NO_ADAPTER_RETRY_S)
+            continue
         try:
             ser = serial.Serial(port, baud, timeout=timeout)
 
@@ -188,7 +248,8 @@ def xbee_local_at(ser: serial.Serial, at_cmd: str, logger: logging.Logger, timeo
 
 def main():
     ap = argparse.ArgumentParser(description="DigiMesh master with reconnecting serial.")
-    ap.add_argument("--port", required=True, help="Serial port")
+    ap.add_argument("--port", required=True,
+                    help="Serial port, or 'auto' to use XBEE_PORT / the first FTDI adapter in /dev/serial/by-id")
     ap.add_argument("--baud", type=int, default=115200)
     ap.add_argument("--out", default="received_images", help="Output directory for images (.jpg/.jpeg/.png)")
     ap.add_argument("--audio-out", default=None,
