@@ -144,12 +144,17 @@ def resolve_port(port_spec: str, logger: logging.Logger) -> str | None:
 
     An explicit path is returned unchanged. "auto" uses XBEE_PORT if set,
     otherwise the first FTDI adapter under /dev/serial/by-id.
+
+    A configured XBEE_PORT that doesn't exist (adapter unplugged, so its by-id
+    name is gone) counts as "no adapter" - it never falls back to a different
+    FTDI adapter. lexists() keeps a dangling symlink so the "appeared after
+    container start" diagnostic in open_serial_forever() still fires.
     """
     if port_spec != "auto":
         return port_spec
     env_port = os.environ.get("XBEE_PORT", "").strip()
     if env_port:
-        return env_port
+        return env_port if os.path.lexists(env_port) else None
     matches = sorted(glob.glob(XBEE_BY_ID_GLOB))
     if not matches:
         return None
@@ -166,8 +171,10 @@ def open_serial_forever(port_spec: str, baud: int, logger: logging.Logger, timeo
         if port is None:
             now = time.time()
             if now - last_absent_log >= NO_ADAPTER_LOG_EVERY_S:
+                looking_for = (os.environ.get("XBEE_PORT", "").strip() or XBEE_BY_ID_GLOB
+                               if port_spec == "auto" else port_spec)
                 logger.warning("No XBee adapter found (%s); XBee receive idle, checking every %.0fs",
-                               XBEE_BY_ID_GLOB, NO_ADAPTER_RETRY_S)
+                               looking_for, NO_ADAPTER_RETRY_S)
                 last_absent_log = now
             time.sleep(NO_ADAPTER_RETRY_S)
             continue
