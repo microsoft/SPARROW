@@ -18,6 +18,10 @@ services:
       - /proc:/host/proc:ro
       - /etc/unique_id:/host/etc/unique_id:ro
       - /dev/serial:/dev/serial:ro
+      # Live view of host sound devices so a USB mic (AudioMoth) plugged in after
+      # the container starts is usable without a restart. /dev/snd always exists
+      # on the host, so unlike /dev/serial this bind never goes stale.
+      - /dev/snd:/dev/snd
       - ./Models/tritonserver/model_repository:/home/sparrow/Desktop/system/Models/tritonserver/model_repository
     privileged: true
     restart: unless-stopped
