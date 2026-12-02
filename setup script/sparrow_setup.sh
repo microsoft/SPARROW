@@ -24,7 +24,7 @@ trap '' HUP PIPE
 GUI=true; for a in "$@"; do [[ "$a" == "--no-gui" ]] && GUI=false; done
 
 _install_zenity() {
-    $GUI || return
+    $GUI || return 0  # no GUI = nothing to install; bare `return` would return 1 and trip set -e
     if ! command -v zenity >/dev/null 2>&1; then
         echo "Installing Zenity..." >&2
         apt-get update -qq
