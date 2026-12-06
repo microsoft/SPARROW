@@ -6,7 +6,7 @@ charset-normalizer==3.3.2
 certifi==2026.10.18
 schedule==1.2.2
 psutil==6.0.0
-filelock==4.2.1
+filelock==4.3.0
 smbus2==0.4.1
 pyserial==3.5
 tqdm==4.66.5
