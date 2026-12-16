@@ -2,7 +2,7 @@ grpcio==1.62.2
 protobuf==5.29.6
 requests==2.33.0
 pyserial==3.5
-filelock==4.2.1
+filelock==4.3.0
 smbus2==0.4.1
 starlink-grpc-core==1.2.3
 rpi-lgpio
