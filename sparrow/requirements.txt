@@ -13,9 +13,14 @@ tqdm==4.66.5
 Pillow==13.0.0
 numpy==1.26.4
 pandas==2.2.3
-torch==2.10.0
-torchvision==0.25.0
-torchaudio==2.10.0
+# torch: CPU-only wheels. PyPI's aarch64 torch 2.13 is a CUDA 13 build that pulls
+# ~3 GB of NVIDIA libs; inference is ONNXRuntime on CPU, torch is only used for
+# pre-processing / NMS / mel spectrograms. torchaudio 2.11.1 is the latest release
+# and supports torch>=2.11.
+--extra-index-url https://download.pytorch.org/whl/cpu
+torch==2.13.0+cpu
+torchvision==0.28.0+cpu
+torchaudio==2.11.1+cpu
 protobuf==5.29.6
 soundfile==0.12.1
 audioread==3.0.1
