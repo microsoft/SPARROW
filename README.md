@@ -249,6 +249,8 @@ Configures a persistent hotspot via NetworkManager:
 **SSID:** `CameraTraps`  
 **Password:** `User prompted`
 
+Hotspot clients (e.g. a camera being added in the Reolink app) can reach the internet through the Pi's wired uplink. Docker blocks forwarded traffic by default, so the script installs `sparrow-hotspot-forward.service` to allow hotspot traffic through Docker's `DOCKER-USER` chain each time Docker starts.
+
 ### 7️⃣ Docker Build & Launch
 Builds images with BuildKit (no cache), runs `docker-compose up -d`, and tails logs.
 
