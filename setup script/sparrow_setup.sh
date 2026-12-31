@@ -402,6 +402,57 @@ setup_persistent_wifi_hotspot() {
     fi
 }
 
+# If Docker is the one that turns on IP forwarding (it starts before the hotspot
+# on a fresh install, and can win the race at boot), it sets the iptables
+# FORWARD policy to DROP. NetworkManager's shared-mode accept rules live in
+# their own nftables table and can't override that drop, so hotspot clients get
+# no internet through the Pi - which the Reolink app needs to add a camera.
+# Allow hotspot traffic in DOCKER-USER (the chain Docker leaves to the admin);
+# NetworkManager's table still rejects anything else in or out of the hotspot.
+# A oneshot unit re-applies the rules every time Docker starts.
+setup_hotspot_forwarding() {
+    local iface="$WIFI_INTERFACE"
+    local helper=/usr/local/sbin/sparrow-hotspot-forward.sh
+    local unit_name=sparrow-hotspot-forward.service
+
+    log "Allowing $HOTSPOT_SSID hotspot clients ($iface) through Docker's FORWARD policy..."
+
+    cat >"$helper" <<'EOF'
+#!/bin/sh
+# Installed by sparrow_setup.sh (setup_hotspot_forwarding). Idempotent.
+set -eu
+iface="${1:-wlan0}"
+if ! iptables -w -n -L DOCKER-USER >/dev/null 2>&1; then
+    echo "DOCKER-USER chain not found; nothing to do"
+    exit 0
+fi
+add() { iptables -w -C DOCKER-USER "$@" 2>/dev/null || iptables -w -I DOCKER-USER "$@"; }
+add ! -i "$iface" -o "$iface" -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+add -i "$iface" ! -o "$iface" -j ACCEPT
+echo "DOCKER-USER: forwarding allowed for hotspot $iface"
+EOF
+    chmod 755 "$helper"
+
+    cat >"/etc/systemd/system/$unit_name" <<EOF
+[Unit]
+Description=SPARROW: let $HOTSPOT_SSID hotspot clients through Docker's FORWARD policy
+After=docker.service
+PartOf=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=$helper $iface
+
+[Install]
+WantedBy=docker.service
+EOF
+
+    systemctl daemon-reload
+    systemctl enable "$unit_name"
+    systemctl restart "$unit_name"
+}
+
 ###############################################################################
 # Models + repo
 ###############################################################################
@@ -832,6 +883,7 @@ fi
 enable_wifi_radio
 prompt_hotspot_password
 setup_persistent_wifi_hotspot
+setup_hotspot_forwarding || _error "Could not set up hotspot internet forwarding; cameras may not reach the internet through the Pi. Continuing setup."
 
 prompt_ftp_pass
 configure_ftp_pass_in_env

@@ -4,6 +4,14 @@ All notable changes to SPARROW are documented in this file.
 
 This project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+### Fixed
+
+- Devices on the `CameraTraps` hotspot can reach the internet again. Docker's
+  FORWARD DROP policy was blocking them, which stopped cameras being added in
+  the Reolink app. Setup now installs `sparrow-hotspot-forward.service`.
+
 ## 1.0.0 - 2026-07-23
 
 ### Added
