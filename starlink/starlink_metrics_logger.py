@@ -94,7 +94,14 @@ def is_starlink_awake(schedule):
             return True
         start_time = datetime.strptime(start_time_str, "%H:%M").time()
         end_time = datetime.strptime(end_time_str, "%H:%M").time()
-        return not (start_time <= now.time() < end_time)
+        current_time = now.time()
+        if start_time == end_time:
+            return True
+        if start_time < end_time:
+            in_sleep = start_time <= current_time < end_time
+        else:
+            in_sleep = current_time >= start_time or current_time < end_time
+        return not in_sleep
     except Exception as e:
         logging.error(f"Failed to determine Starlink's sleep status: {e}")
         return False
